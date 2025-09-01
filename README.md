@@ -24,6 +24,7 @@ export PERPLEXITY_API_KEY='YOUR_API_KEY'
 export ANTHROPIC_API_KEY='YOUR_API_KEY'
 export XAI_API_KEY='YOUR_API_KEY'
 export MISTRAL_API_KEY='YOUR_API_KEY'
+export EXA_API_KEY='YOUR_API_KEY'
 ```
 We recommend setting all relevant environment variables in `.env`, which the evaluation code loads automatically.
 
@@ -40,6 +41,36 @@ python research-eval.py generate \
     --model reka-flash-research \
     --concurrency 20 \
     -o experiments/reka-flash-research.out.jsonl
+```
+
+OpenAI via Chat Completions (existing behavior):
+
+```bash
+python research-eval.py generate \
+    --api openai \
+    --model gpt-4o-mini \
+    -o experiments/openai-chat.out.jsonl
+```
+
+OpenAI via Responses API, optionally with web_search and reasoning effort:
+
+```bash
+python research-eval.py generate \
+    --api openai-responses \
+    --model gpt-5-mini \
+    --web-search \
+    --reasoning-effort low \
+    -o experiments/openai-responses-web.out.jsonl
+```
+Note: `--web-search` and `--reasoning-effort` are only supported with the OpenAI Responses API in this script.
+
+Exa Answer API:
+
+```bash
+python research-eval.py generate \
+    --api exa \
+    --model exa \
+    -o experiments/exa-answer.out.jsonl
 ```
 
 #### 2. Judge responses
@@ -65,13 +96,20 @@ python research-eval.py report \
 
 | Model                                     | Score |  Cost  |
 |-------------------------------------------|-------|--------|
+| OpenAI GPT-5 low (w/ web_search) ✦        |  66.6 |   -    |
+| OpenAI o3 Deep Research ✦                 |  63.1 |   -    |
+| OpenAI o4-mini Deep Research ✦            |  61.8 |   -    |
+| OpenAI GPT-5-mini (w/ web_search) ✦       |  60.7 |   -    |
 | Reka Research                             |  59.1 |  25.00 |
 | Gemini 2.0 Flash (w/ Google Search)	    |  54.2 |  35.05 |
 | GPT-4o search preview                     |  53.0 |  37.14 |
 | Claude Sonnet 4 (w/ web search)           |  44.8 | 162.01 |
 | Sonar Reasoning Pro                       |  44.6 |  14.75 |
+| Exa Answers ✦                             |  36.1 |   -    |
 | Mistral Medium 2505 (w/ web search agent) |  31.5 |  32.51 |
 | Grok 4 (w/ live search)                   |  26.7 |  85.88 |
+
+(Legend: ✦ = reported by Nils Durner)
 
 We report average accuracy across 5 runs. The cost refers to USD per 1,000 requests in the Research-Eval distribution.
 

@@ -60,6 +60,56 @@ def generate_openai(prompt, model, api_key, base_url=None, extra_body=None):
     return message
 
 
+def generate_openai_responses(prompt, model, api_key, use_web_search=False, base_url=None, reasoning_effort=None):
+    """Generate using OpenAI Responses API, with optional web_search tool.
+
+    Args:
+        prompt: User input string.
+        model: OpenAI model name.
+        api_key: API key string.
+        use_web_search: If True, enable the web_search tool.
+        base_url: Optional custom base URL (not typically used for OpenAI proper).
+
+    Returns:
+        The assistant's text output.
+    """
+    kwargs = {} if base_url is None else {'base_url': base_url}
+    client = openai.OpenAI(api_key=api_key, **kwargs)
+    create_kwargs = {
+        'model': model,
+        'input': prompt,
+    }
+    # Only include reasoning when explicitly requested via CLI
+    if reasoning_effort is not None:
+        create_kwargs['reasoning'] = {'effort': reasoning_effort}
+    if use_web_search:
+        create_kwargs['tools'] = [{'type': 'web_search'}]
+        # Let the model decide when to use tools
+        create_kwargs['tool_choice'] = 'auto'
+    response = client.responses.create(**create_kwargs)
+
+    # Prefer the convenience accessor when available
+    text = getattr(response, 'output_text', None)
+    if text:
+        return text
+
+    # Fallback: try to concatenate any text parts from the response
+    try:
+        parts = []
+        for item in getattr(response, 'output', []) or []:
+            for c in getattr(item, 'content', []) or []:
+                if getattr(c, 'type', '') == 'output_text' and getattr(c, 'text', None):
+                    parts.append(c.text)
+                elif getattr(c, 'type', '') == 'input_text' and getattr(c, 'text', None):
+                    # ignore user echo; only collect assistant output
+                    pass
+        if parts:
+            return ''.join(parts)
+    except Exception:
+        pass
+    raise ValueError('Missing text response from Responses API')
+
+
 def generate_reka(prompt, model, api_key):
     return generate_openai(prompt, model, api_key, 'https://api.reka.ai/v1')
 
@@ -153,6 +203,23 @@ def generate_mistral(prompt, model, api_key):
         return ''.join([chunk.text for chunk in content if chunk.type == 'text'])
 
 
+def generate_exa(prompt, model, api_key):
+    """Call Exa's Answer API via exa-py SDK using the documented interface.
+
+    - Uses `EXA_API_KEY` for auth (wired by caller).
+    """
+    from exa_py import Exa
+
+    api_base = os.getenv('EXA_API_BASE')
+    exa = Exa(api_key=api_key)
+
+    try:
+        res = exa.answer(query=prompt)
+    except Exception as e:
+        print(f"Exa failed: {e}")
+    return res.answer
+
+
 def generate_with_retry(generate, prompt, model, api_key, trials, validator=None):
     seconds_to_wait = 1
     # exc = None
@@ -213,6 +280,8 @@ def add_generate_args(parser, default_api=None, default_model=None):
     parser.add_argument('--model', default=default_model, required=default_model is None, help='The model to be used with the selected API provider')
     parser.add_argument('--concurrency', default=30, type=int, help='Number of concurrent calls')
     parser.add_argument('--trials', default=6, type=int, help='How many times to retry for failed requests')
+    parser.add_argument('--web-search', action='store_true', help='Enable web_search tool when supported (OpenAI Responses)')
+    parser.add_argument('--reasoning-effort', choices=['low', 'medium', 'high'], help='Reasoning effort for OpenAI Responses (low|medium|high)')
 
 
 def add_io_args(parser, input=True, output=True, default_input=None, default_output=None):
@@ -225,12 +294,14 @@ def add_io_args(parser, input=True, output=True, default_input=None, default_out
 API2CONFIG = {
     'reka': [generate_reka, 'REKA_API_KEY'],
     'openai': [generate_openai, 'OPENAI_API_KEY'],
+    'openai-responses': [generate_openai_responses, 'OPENAI_API_KEY'],
     'fireworks': [generate_fireworks, 'FIREWORKS_API_KEY'],
     'perplexity': [generate_perplexity, 'PERPLEXITY_API_KEY'],
     'xai': [generate_xai, 'XAI_API_KEY'],
     'google': [generate_google, 'GOOGLE_API_KEY'],
     'anthropic': [generate_anthropic, 'ANTHROPIC_API_KEY'],
     'mistral': [generate_mistral, 'MISTRAL_API_KEY'],
+    'exa': [generate_exa, 'EXA_API_KEY'],
 }
 
 
@@ -250,11 +321,28 @@ def main():
     load_dotenv()
 
     if args.command != 'report':
-        generate, api_var = API2CONFIG[args.api]
+        base_generate, api_var = API2CONFIG[args.api]
         api_key = os.getenv(api_var)
         if api_key is None:
             print(f'API key not found, please set the following environment variable: {api_var}', file=sys.stderr)
             sys.exit(-1)
+
+        # Wire optional web_search and reasoning_effort for OpenAI Responses; warn when unsupported
+        if args.api == 'openai-responses':
+            def generate(prompt, model, api_key):
+                return generate_openai_responses(
+                    prompt,
+                    model,
+                    api_key,
+                    use_web_search=bool(args.web_search),
+                    reasoning_effort=args.reasoning_effort,
+                )
+        else:
+            if args.web_search and args.api == 'openai':
+                print('Note: --web-search is only supported with OpenAI Responses; ignoring for Chat Completions', file=sys.stderr)
+            if args.reasoning_effort is not None:
+                print('Note: --reasoning-effort is only supported with OpenAI Responses; ignoring for this API', file=sys.stderr)
+            generate = base_generate
 
     if args.command == 'generate':
         examples = read_jsonl(args.input)
